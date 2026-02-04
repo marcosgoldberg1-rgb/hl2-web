@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>HL2 Web - Gravity Gun Edition</title>
+    <style>
+        body { margin: 0; padding: 0; overflow: hidden; background: #000; cursor: crosshair; width: 100vw; height: 100vh; }
+        canvas { display: block; } /* Evita scrollbars */
+        #hud {
+            position: absolute; bottom: 40px; left: 40px;
+            color: #ff9d00; font-family: 'Courier New', monospace; font-weight: bold; font-size: 32px;
+            text-shadow: 2px 2px 4px #000; pointer-events: none;
+        }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 20px; height: 20px; border: 2px solid #ff9d00;
+            transform: translate(-50%, -50%); border-radius: 50%; pointer-events: none;
+        }
+        #msg {
+            position: absolute; top: 20px; width: 100%; text-align: center;
+            color: #ff9d00; font-family: sans-serif; font-size: 14px; letter-spacing: 2px;
+        }
+    </style>
+</head>
+<body>
+    <div id="msg">WASD: Mover | ESPACIO: Saltar | CLIC: Disparo Gravitatorio</div>
+    <div id="crosshair"></div>
+    <div id="hud">ZPEGM | 100%</div>
+    
+    <script type="module">
+        import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x050507);
+        scene.fog = new THREE.Fog(0x050507, 5, 60);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.body.appendChild(renderer.domElement);
+
+        // --- AJUSTE DINÁMICO DE PANTALLA ---
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // --- FÍSICA ---
+        let velocityY = 0;
+        const gravity = -0.012;
+        const jumpForce = 0.3;
+        let canJump = true;
+        let playerHeight = 1.6;
+
+        // --- LUCES ---
+        scene.add(new THREE.AmbientLight(0x404040, 0.5));
+        const pointLight = new THREE.PointLight(0xff9d00, 1.5, 15);
+        camera.add(pointLight);
+        scene.add(camera);
+
+        // --- SUELO ESTILO CITADEL ---
+        const grid = new THREE.GridHelper(200, 60, 0xff9d00, 0x222222);
+        scene.add(grid);
+
+        // --- MODELO GRAVITY GUN (ZPEGM) ---
+        const gravityGun = new THREE.Group();
+        
+        // Cuerpo principal (Cuerpo oxidado/metálico)
+        const bodyGeom = new THREE.CylinderGeometry(0.08, 0.12, 0.5, 8);
+        const bodyMat = new THREE.MeshStandardMaterial({ color: 0x2a2a2a, roughness: 0.8 });
+        const gunBody = new THREE.Mesh(bodyGeom, bodyMat);
+        gunBody.rotation.x = Math.PI / 2;
+        
+        // Los 3 "dedos" frontales de la Gravity Gun
+        const clawMat = new THREE.MeshStandardMaterial({ color: 0x444444, metalness: 0.8 });
+        for(let i = 0; i < 3; i++) {
+            const claw = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.05, 0.25), clawMat);
+            const angle = (i / 3) * Math.PI * 2;
+            claw.position.set(Math.cos(angle) * 0.1, Math.sin(angle) * 0.1, -0.35);
+            claw.rotation.z = angle;
+            gravityGun.add(claw);
+        }
+
+        // Núcleo de energía naranja
+        const coreGeom = new THREE.SphereGeometry(0.06, 8, 8);
+        const coreMat = new THREE.MeshStandardMaterial({ color: 0xff4400, emissive: 0xffaa00, emissiveIntensity: 2 });
+        const core = new THREE.Mesh(coreGeom, coreMat);
+        core.position.z = -0.15;
+        
+        gravityGun.add(gunBody, core);
+        gravityGun.position.set(0.4, -0.4, -0.6); // Posición en la mano
+        camera.add(gravityGun);
+
+        // --- ENEMIGOS ---
+        const enemies = [];
+        function createEnemy() {
+            const geom = new THREE.IcosahedronGeometry(0.5, 0);
+            const mat = new THREE.MeshStandardMaterial({ color: 0x00ccff, wireframe: false });
+            const enemy = new THREE.Mesh(geom, mat);
+            enemy.position.set((Math.random()-0.5)*40, 0.5, (Math.random()-0.5)*40);
+            enemy.userData = { dirX: (Math.random()-0.5)*0.05, dirZ: (Math.random()-0.5)*0.05 };
+            scene.add(enemy);
+            enemies.push(enemy);
+        }
+        for(let i=0; i<20; i++) createEnemy();
+
+        // --- DISPARO ---
+        const raycaster = new THREE.Raycaster();
+        function shoot() {
+            // Retroceso visual
+            gravityGun.position.z += 0.15;
+            core.scale.set(2, 2, 2);
+            
+            setTimeout(() => {
+                gravityGun.position.z -= 0.15;
+                core.scale.set(1, 1, 1);
+            }, 100);
+
+            raycaster.setFromCamera({x: 0, y: 0}, camera);
+            const intersects = raycaster.intersectObjects(enemies);
+
+            if (intersects.length > 0) {
+                const target = intersects[0].object;
+                // Efecto de "empuje" o desintegración
+                target.material.emissive.setHex(0xffffff);
+                setTimeout(() => {
+                    scene.remove(target);
+                    enemies.splice(enemies.indexOf(target), 1);
+                    createEnemy();
+                }, 150);
+            }
+        }
+
+        // --- CONTROLES ---
+        let yaw = 0, pitch = 0, keys = {};
+        document.addEventListener('click', () => renderer.domElement.requestPointerLock());
+        document.addEventListener('mousedown', () => { if(document.pointerLockElement) shoot(); });
+        document.addEventListener('mousemove', (e) => {
+            if (document.pointerLockElement) {
+                yaw -= e.movementX * 0.002;
+                pitch -= e.movementY * 0.002;
+                pitch = Math.max(-Math.PI/2, Math.min(Math.PI/2, pitch));
+            }
+        });
+        window.onkeydown = (e) => {
+            keys[e.code] = true;
+            if(e.code === 'Space' && canJump) {
+                velocityY = jumpForce;
+                canJump = false;
+            }
+        };
+        window.onkeyup = (e) => keys[e.code] = false;
+
+        // --- BUCLE DE ANIMACIÓN ---
+        function animate() {
+            requestAnimationFrame(animate);
+
+            camera.rotation.order = "YXZ";
+            camera.rotation.y = yaw;
+            camera.rotation.x = pitch;
+
+            const speed = 0.15;
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw));
+            const right = new THREE.Vector3(1, 0, 0).applyQuaternion(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw));
+
+            if (keys['KeyW']) camera.position.add(forward.multiplyScalar(speed));
+            if (keys['KeyS']) camera.position.sub(forward.multiplyScalar(speed));
+            if (keys['KeyA']) camera.position.sub(right.multiplyScalar(speed));
+            if (keys['KeyD']) camera.position.add(right.multiplyScalar(speed));
+
+            velocityY += gravity;
+            camera.position.y += velocityY;
+
+            if (camera.position.y <= playerHeight) {
+                camera.position.y = playerHeight;
+                velocityY = 0;
+                canJump = true;
+            }
+
+            // Animación de los enemigos y la Gravity Gun (balanceo)
+            const time = Date.now() * 0.005;
+            gravityGun.position.y = -0.4 + Math.sin(time) * 0.01; // Balanceo suave
+            
+            enemies.forEach(en => {
+                en.position.x += en.userData.dirX;
+                en.position.z += en.userData.dirZ;
+                en.rotation.y += 0.02;
+                if (Math.abs(en.position.x) > 30) en.userData.dirX *= -1;
+                if (Math.abs(en.position.z) > 30) en.userData.dirZ *= -1;
+            });
+
+            renderer.render(scene, camera);
+        }
+        animate();
+    </script>
+</body>
+</html>
